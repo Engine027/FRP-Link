@@ -137,7 +137,7 @@ private struct ServerSummary: View {
             Color.rule.frame(height: 1)
             HStack(spacing: 19) {
                 Label("TLS 加密", systemImage: "lock.shield")
-                Label(server.credentialID == nil ? "未设置 Token" : "Token 认证", systemImage: "key")
+                Label(server.usesToken ? "Token 认证" : "未使用 Token", systemImage: "key")
                 Spacer(minLength: 2)
                 if let start = app.session.connectedAt {
                     Text(start, style: .timer).monospacedDigit().fixedSize()

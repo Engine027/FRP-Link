@@ -20,3 +20,9 @@ codesign --verify --strict --deep --verbose=2 "$app"
 file "$app/Contents/MacOS/FRPLink" "$app/Contents/Helpers/frpc"
 printf 'frpc version: '
 "$app/Contents/Helpers/frpc" --version
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+archive="dist/FRP-Link-$version-Apple-Silicon.zip"
+rm -f "$archive"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+unzip -tq "$archive"
+printf 'Package: %s\n' "$archive"

@@ -49,14 +49,24 @@ struct Server: Identifiable, Codable, Equatable {
     var host = ""
     var port = "7000"
     var credentialID: UUID?
+    // Missing in older profiles: preserve whether a Token was already configured.
+    var tokenEnabled: Bool?
     var trustedCAPath: String?
+    // New profiles follow frpc's TLS default; missing fields preserve older profiles' verification.
+    var allowUnverifiedTLS: Bool? = true
     var tunnels: [Tunnel] = []
     var connectOnLaunch = false
 
     var address: String { endpoint(host, port) }
     var enabled: [Tunnel] { tunnels.filter(\.enabled) }
+    var activeCredentialID: UUID? { tokenEnabled == false ? nil : credentialID }
+    var usesToken: Bool { activeCredentialID != nil }
+    var verifiesServerCertificate: Bool { allowUnverifiedTLS != true }
 
     mutating func normalize() throws {
+        guard tokenEnabled != true || credentialID != nil else {
+            throw ClientError("请填写 Token，或关闭“使用 Token”。")
+        }
         host = try validHost(host, label: "服务器地址")
         port = try validPort(port, label: "服务端口")
         name = name.trimmed.isEmpty ? host : name.trimmed
@@ -85,7 +95,7 @@ struct Server: Identifiable, Codable, Equatable {
     // The token itself only travels through the child's stdin. frpc reopens its config by path.
     func frpcConfiguration() throws -> Data {
         guard !enabled.isEmpty else { throw ClientError("请先添加并启用至少一条隧道。") }
-        if let trustedCAPath {
+        if verifiesServerCertificate, let trustedCAPath {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: trustedCAPath, isDirectory: &isDirectory),
                   !isDirectory.boolValue, FileManager.default.isReadableFile(atPath: trustedCAPath) else {
@@ -93,7 +103,7 @@ struct Server: Identifiable, Codable, Equatable {
             }
         }
         var auth: [String: Any] = ["method": "token"]
-        if credentialID != nil {
+        if usesToken {
             auth["tokenSource"] = ["type": "file", "file": ["path": "/dev/stdin"]] as [String: Any]
         }
         let proxies = enabled.map { t -> [String: Any] in
@@ -103,8 +113,8 @@ struct Server: Identifiable, Codable, Equatable {
             else { values["remotePort"] = Int(t.remote)! }
             return values
         }
-        var tls: [String: Any] = ["enable": true, "useSystemCa": true]
-        if let trustedCAPath { tls["trustedCaFile"] = trustedCAPath }
+        var tls: [String: Any] = ["enable": true, "useSystemCa": verifiesServerCertificate]
+        if verifiesServerCertificate, let trustedCAPath { tls["trustedCaFile"] = trustedCAPath }
         let config: [String: Any] = [
             "serverAddr": host, "serverPort": Int(port)!, "loginFailExit": true,
             "auth": auth, "transport": ["tls": tls],

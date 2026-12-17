@@ -35,7 +35,7 @@ struct ClientMessage {
 
     init(_ line: String, token: String?, configPath: String, privatePaths: [String] = []) {
         // Parse first so redaction never interferes with FRP status parsing.
-        event = Self.parse(line)
+        event = Self.parse(line, usingToken: token != nil)
         let level: LogEntry.Level = line.contains(" [E] ") ? .error : line.contains(" [W] ") ? .warning : .normal
         var text = line.replacingOccurrences(of: configPath, with: "frpc.json")
         if let token, !token.isEmpty { text = text.replacingOccurrences(of: token, with: "••••") }
@@ -43,15 +43,26 @@ struct ClientMessage {
         entry = LogEntry(level: level, text: String(text.prefix(2048)))
     }
 
-    private static func parse(_ line: String) -> Event {
+    private static func parse(_ line: String, usingToken: Bool) -> Event {
         if line.contains("[client/service.go:") {
             if line.contains("] login to server success,") { return .online }
             if line.hasSuffix("] try to connect to server...") { return .connecting }
             if line.contains("] connect to server error:") {
+                if line.localizedCaseInsensitiveContains("invalid certificate subject name") ||
+                    line.localizedCaseInsensitiveContains("doesn't contain any IP SANs") ||
+                    line.localizedCaseInsensitiveContains("not valid for any names") {
+                    return .loginError("服务器证书缺少有效的 IP 或域名名称。请为 frps 配置包含对应 SAN 的证书，或在“编辑服务器”关闭“验证服务端证书”。")
+                }
                 if line.localizedCaseInsensitiveContains("x509") || line.localizedCaseInsensitiveContains("certificate") || line.localizedCaseInsensitiveContains("unknown authority") {
                     return .loginError("服务器证书验证失败，请检查域名、证书链，或为服务器配置可信的 CA 证书。")
                 }
-                if line.localizedCaseInsensitiveContains("token") { return .loginError("认证失败，请检查服务器的 Token。") }
+                if line.localizedCaseInsensitiveContains("token in login doesn't match token from configuration") {
+                    if usingToken {
+                        return .loginError("Token 与服务端实际配置不匹配。请确认服务器地址和端口，并检查 frps 进程实际加载的 auth.token 或 auth.tokenSource。")
+                    }
+                    return .loginError("客户端未发送 Token，但服务端仍拒绝登录。请确认服务器地址和端口对应预期的 frps，并检查进程实际加载的 auth.token 或 auth.tokenSource；只有服务端确实配置了 Token 时，才需在客户端启用并填写一致的值。")
+                }
+                if line.localizedCaseInsensitiveContains("token") { return .loginError("服务端拒绝了登录认证，请检查服务器地址和 frps 实际加载的认证配置。") }
                 if line.contains("connection refused") { return .loginError("服务器拒绝连接，请检查地址、端口和 frps 是否正在运行。") }
                 if line.contains("no such host") { return .loginError("无法解析服务器域名，请检查地址。") }
                 if line.contains("timeout") { return .loginError("连接超时，请检查网络和服务端口。") }
@@ -87,6 +98,10 @@ struct Session {
         lastError = nil
         connectedAt = nil
         log("正在连接 \(server.name)，已启用 \(server.enabled.count) 条隧道。")
+        log(server.usesToken ? "使用已保存的 Token。" : "未使用 Token。")
+        if !server.verifiesServerCertificate {
+            log("TLS 传输加密，但不验证服务器身份。", level: .warning)
+        }
     }
 
     mutating func receive(_ message: ClientMessage) {

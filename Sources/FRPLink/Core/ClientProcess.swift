@@ -18,7 +18,7 @@ final class ClientProcess {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw ClientError("未找到内置 frpc，请从打包后的 FRP Link.app 启动。")
         }
-        guard (server.credentialID == nil) == (token == nil) else { throw ClientError("缺少对应的认证信息。") }
+        guard server.usesToken == (token != nil) else { throw ClientError("认证信息与当前 Token 设置不一致。") }
         let config = try server.frpcConfiguration()
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("FRPLink-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

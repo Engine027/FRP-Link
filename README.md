@@ -14,7 +14,7 @@
 - **菜单栏常驻**：关闭主窗口后应用继续运行，可从菜单栏查看状态、打开窗口或断开连接。
 - **连接与状态**：显示服务器连接状态、单条隧道启动状态和运行日志；登录成功后网络中断时由 `frpc` 自动重连。
 - **启动选项**：可选登录 Mac 时启动，以及启动时连接当前选中的服务器。
-- **传输加密**：客户端连接始终启用 TLS 并验证服务端证书；使用私有 CA 时可在服务器设置中选择 PEM CA 证书。
+- **传输加密**：客户端始终启用 TLS，新建服务器默认不验证服务端证书，可直接连接使用默认自签证书的 frps；也可主动开启证书验证，支持系统 CA 和私有 CA。
 - **凭据保护**：Token 保存到当前 Mac 的钥匙串，不写入服务器配置文件、临时 `frpc` 配置或命令行参数。
 - **内置 FRP 客户端**：随应用提供官方 `frpc` v0.72.1 Apple Silicon 二进制及其 Apache-2.0 许可证。
 
@@ -28,7 +28,7 @@
 
 ### 1. 准备 FRP 服务端
 
-在有公网访问能力的服务器上安装与客户端兼容的 FRP v0.72.x，并创建 `frps.toml`。以下是启用 Token 和 TLS 的最小示例；请替换证书路径与高强度随机 Token：
+在有公网访问能力的服务器上安装与客户端兼容的 FRP v0.72.x，并创建 `frps.toml`。以下是启用 Token 并强制 TLS 的最小示例；请替换为高强度随机 Token：
 
 ```toml
 bindPort = 7000
@@ -37,11 +37,8 @@ bindPort = 7000
 auth.method = "token"
 auth.token = "请替换为高强度随机值"
 
-# 客户端会验证服务端证书；证书需由客户端信任的 CA 签发，
-# 且证书 SAN 必须包含客户端填写的服务器 IP 或域名。
+# 使用 frps 默认生成的证书即可保持 TLS 加密。
 transport.tls.force = true
-transport.tls.certFile = "/etc/frp/server.crt"
-transport.tls.keyFile = "/etc/frp/server.key"
 
 # 仅在使用 HTTP / HTTPS 隧道时启用，并按实际端口调整。
 # vhostHTTPPort = 8080
@@ -59,13 +56,21 @@ frps -c /etc/frp/frps.toml
 ### 2. 配置 macOS 客户端
 
 1. 打开 FRP Link，在“隧道管理”页面添加服务器。
-2. 填写名称（可选）、服务端 IP 或域名、`frps` 监听端口和与服务端一致的 Token。
-3. 默认使用 macOS 系统信任的 CA 验证服务端 TLS 证书。若服务端使用私有 CA，选择对应的 PEM CA 文件；应用不会自动跳过证书验证。
+2. 填写名称（可选）、服务端 IP 或域名和 `frps` 监听端口。服务端没有设置 Token 时，保持“使用 Token”关闭；设置了 Token 时才开启并填写一致的值。
+3. 新建服务器默认只加密传输，不验证服务端证书，无需准备 CA 文件。如需验证服务器身份，开启“验证服务端证书（可选）”；使用私有 CA 时，再选择对应的 PEM CA 文件。
 4. 添加隧道，选择协议，填写本地服务地址及端口。
 5. 对 TCP / UDP 填写服务器侧的远程端口；对 HTTP / HTTPS 填写绑定到服务器的域名。
 6. 启用需要的隧道，保存后点击“连接服务器”。
 
 一次连接管理一台服务器，并启动该服务器所有已启用的隧道。连接期间服务器和隧道配置会锁定；请先断开，再修改。
+
+证书验证开关仅对当前服务器生效，并会保存到本机配置中。旧配置保留原来的验证行为，需要时可在“编辑服务器”关闭验证。关闭验证后仍使用 TLS 加密，但无法确认服务器身份，存在被冒充的风险；Token 认证仍须与服务端保持一致。
+
+“使用 Token”默认关闭；已有 Token 的旧配置保持启用。关闭后不读取钥匙串、不发送已保存的 Token，原凭据仍保留，以便需要时重新启用。macOS 弹出钥匙串授权时，要求的是 Mac 登录钥匙串密码，和 FRP 服务端 Token 不同。
+
+若日志显示客户端“未使用 Token”后仍出现 `token in login doesn't match token from configuration`，请先确认服务器地址和端口指向预期的 `frps`，并检查该进程实际加载的配置（包括 `auth.token` 和 `auth.tokenSource`）。例如用 `frps -c /etc/frp/frps.toml` 明确指定配置文件。只有服务端实际配置了 Token 时，客户端才需要启用并填写同一个值。
+
+开启证书验证时，frps 需配置 `transport.tls.certFile` 和 `transport.tls.keyFile`，证书由客户端信任的 CA 签发，SAN 包含连接使用的 IP 或域名。若日志出现 `invalid certificate subject name`，应更换包含正确 SAN 的证书，或关闭“验证服务端证书”；单独导入 CA 无法补全缺失的 SAN。
 
 ### 3. 配置域名与防火墙
 
@@ -73,6 +78,16 @@ frps -c /etc/frp/frps.toml
 - **HTTP**：配置 `vhostHTTPPort`，将域名 DNS 解析到 FRP 服务器，并允许客户端访问该虚拟主机端口。
 - **HTTPS**：配置 `vhostHTTPSPort` 并设置域名解析。FRP 根据 TLS SNI 选择隧道；HTTPS 证书由被转发到的本地服务提供，不由 FRP Link 自动签发或配置。
 - 若使用非标准 HTTP / HTTPS 访问端口，访问 URL 时需显式带上端口。
+
+### 4. 用测试页验证穿透（可选）
+
+在运行 FRP Link 的 Mac 上双击源码目录里的 [启动测试.command](Demo/启动测试.command)，输入本地端口或回车使用 `18765`。测试页使用 Python 3 标准库，也可以在项目根目录运行 `python3 Demo/server.py --port 18765`。
+
+1. 本机打开 <http://127.0.0.1:18765/>，记下服务识别码。自定义端口时，请同步修改网址和隧道的本地端口。
+2. 在 FRP Link 添加 **TCP** 隧道，本地地址填 `127.0.0.1`，本地端口填 `18765`。远程端口选服务器允许且空闲的端口，例如 `28080`。保存并连接。
+3. 手机关闭 Wi-Fi，使用移动网络打开 `http://服务器公网地址:28080/`。点击“重新检测”，确认显示 HTTP 200，且服务识别码与 Mac 上的一致。
+
+测试服务只监听本机回环地址，每次启动会生成新的识别码。测试结束后在终端按 Control + C 停止服务，并停用测试隧道。
 
 ## 隧道参数
 
@@ -103,13 +118,13 @@ frps -c /etc/frp/frps.toml
 
 项目已经包含官方 `frpc` v0.72.1 ARM64 二进制，无需在构建时下载 FRP 依赖。
 
-### 构建应用
+### 构建应用与安装包
 
 ```sh
 bash Scripts/build.sh
 ```
 
-生成：`dist/FRP Link.app`
+生成：`dist/FRP Link.app` 和 `dist/FRP-Link-<版本号>-Apple-Silicon.zip`。ZIP 内包含已签名的 Apple Silicon 应用。
 
 ### 运行核心检查
 
@@ -120,6 +135,7 @@ bash Scripts/test-core.sh
 ## 项目结构
 
 ```text
+Demo/                      可自定义本地端口的 HTTP 穿透测试页
 Resources/                 应用图标和 Info.plist
 Scripts/build.sh           构建并 ad-hoc 签名 macOS 应用
 Scripts/test-core.sh       核心配置、校验、状态和持久化检查

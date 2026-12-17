@@ -79,7 +79,7 @@ final class Controller: ObservableObject {
         guard canConnect, let selected else { return }
         session.begin(selected)
         do {
-            let token = try selected.credentialID.map(TokenStore.read)
+            let token = try selected.activeCredentialID.map(TokenStore.read)
             try client.start(server: selected, token: token)
         } catch {
             session.lastError = error.localizedDescription
@@ -129,18 +129,19 @@ final class Controller: ObservableObject {
     func saveServer(_ draft: Server, newToken: String = "", clearToken: Bool = false) throws {
         guard editable else { throw ClientError("当前无法修改服务器。") }
         var server = draft
-        try server.normalize()
         var changed = library
         let index = changed.servers.firstIndex { $0.id == server.id }
         let old = index.map { changed.servers[$0] }
+        let newID = newToken.isEmpty ? nil : UUID()
+        server.credentialID = newID ?? (clearToken ? nil : old?.credentialID)
+        if clearToken && newID == nil { server.tokenEnabled = false }
+        try server.normalize()
         if let old, old.address != server.address {
             server.connectOnLaunch = false
             if old.credentialID != nil && newToken.isEmpty && !clearToken {
                 throw ClientError("服务器地址或端口已变更，请重新输入 Token 或选择移除。")
             }
         }
-        let newID = newToken.isEmpty ? nil : UUID()
-        server.credentialID = newID ?? (clearToken ? nil : old?.credentialID)
         if let index { changed.servers[index] = server }
         else { changed.servers.append(server) }
         changed.selectedID = server.id

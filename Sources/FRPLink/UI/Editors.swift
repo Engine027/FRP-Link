@@ -50,6 +50,7 @@ struct ServerEditor: View {
     @ViewState private var token = ""
     @ViewState private var clearToken = false
     private var hasKey: Bool { server.credentialID != nil }
+    private var tokenEnabled: Bool { server.tokenEnabled ?? hasKey }
     private var editing: Bool { app.library.servers.contains { $0.id == server.id } }
 
     private func chooseCA() {
@@ -67,7 +68,7 @@ struct ServerEditor: View {
 
     var body: some View {
         EditorFrame(title: editing ? "编辑服务器" : "添加服务器", hint: "使用 frps 的连接地址和服务端口。保存后不会立即连接。", save: {
-            try app.saveServer(server, newToken: clearToken ? "" : token, clearToken: clearToken)
+            try app.saveServer(server, newToken: tokenEnabled && !clearToken ? token : "", clearToken: tokenEnabled && clearToken)
             app.page = .tunnels
         }) {
             Field(label: "服务器名称") { TextField("可选，默认使用服务器地址", text: $server.name) }
@@ -76,31 +77,50 @@ struct ServerEditor: View {
                 Field(label: "服务端口") { TextField("7000", text: $server.port) }.frame(width: 110)
             }
             VStack(alignment: .leading, spacing: 9) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("服务端 CA 证书（可选）").font(.system(size: 13, weight: .medium))
-                    HStack(spacing: 8) {
-                        Text(server.trustedCAPath ?? "默认信任 macOS 系统证书")
-                            .font(.system(size: 12, design: .monospaced)).foregroundStyle(server.trustedCAPath == nil ? Color.subtle : Color.ink)
-                            .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Button("选择…", action: chooseCA).buttonStyle(ActionStyle(primary: false))
-                        if server.trustedCAPath != nil {
-                            IconButton(icon: "xmark", hint: "移除自定义 CA") { server.trustedCAPath = nil }
-                        }
-                    }.padding(.leading, 10).frame(height: 36).background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.rule, lineWidth: 1))
-                    Text("连接时始终验证服务器证书。若证书由私有 CA 或自签 CA 签发，请选择对应的 PEM CA 文件。")
-                        .font(.system(size: 12)).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+                Toggle("验证服务端证书（可选）", isOn: Binding(
+                    get: { server.verifiesServerCertificate },
+                    set: { server.allowUnverifiedTLS = !$0 }
+                )).controlSize(.regular)
+                if !server.verifiesServerCertificate {
+                    Label("TLS 传输已加密；未验证证书，无法确认服务器身份。", systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 12)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
-                Field(label: "认证 Token") {
-                    SecureField(hasKey ? "已保存在钥匙串，留空保持不变" : "服务端未设置时可留空", text: $token)
-                        .disabled(clearToken)
+                if server.verifiesServerCertificate {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("服务端 CA 证书（可选）").font(.system(size: 13, weight: .medium))
+                        HStack(spacing: 8) {
+                            Text(server.trustedCAPath ?? "默认信任 macOS 系统证书")
+                                .font(.system(size: 12, design: .monospaced)).foregroundStyle(server.trustedCAPath == nil ? Color.subtle : Color.ink)
+                                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button("选择…", action: chooseCA).buttonStyle(ActionStyle(primary: false))
+                            if server.trustedCAPath != nil {
+                                IconButton(icon: "xmark", hint: "移除自定义 CA") { server.trustedCAPath = nil }
+                            }
+                        }.padding(.leading, 10).frame(height: 36).background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.rule, lineWidth: 1))
+                        Text("使用 macOS 系统信任的 CA 验证证书。使用私有 CA 时选择 PEM CA 文件，服务端证书 SAN 须包含连接使用的 IP 或域名。")
+                            .font(.system(size: 12)).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                if hasKey {
-                    Toggle("移除已保存的 Token", isOn: $clearToken).controlSize(.regular)
+                Toggle("使用 Token", isOn: Binding(
+                    get: { tokenEnabled },
+                    set: { server.tokenEnabled = $0; clearToken = false }
+                )).controlSize(.regular)
+                if tokenEnabled {
+                    Field(label: "认证 Token") {
+                        SecureField(hasKey ? "已保存在钥匙串，留空保持不变" : "与服务端设置保持一致", text: $token)
+                            .disabled(clearToken)
+                    }
+                    if hasKey {
+                        Toggle("移除已保存的 Token", isOn: $clearToken).controlSize(.regular)
+                    }
+                    Label(hasKey ? "更换地址或端口时须重新填写或移除 Token。" : "Token 只存入当前 Mac 的钥匙串。", systemImage: "lock.shield")
+                        .font(.system(size: 12)).foregroundStyle(Color.subtle)
+                } else {
+                    Text("服务端未设置 Token 时关闭，连接不会读取钥匙串。")
+                        .font(.system(size: 12)).foregroundStyle(Color.subtle)
                 }
-                Label(hasKey ? "更换地址或端口时须重新填写或移除 Token。" : "Token 只存入当前 Mac 的钥匙串。", systemImage: "lock.shield")
-                    .font(.system(size: 12)).foregroundStyle(Color.subtle)
             }
         }
     }
